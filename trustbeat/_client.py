@@ -22,6 +22,7 @@ from ._models import (
     SignaturePreservationRecord, SignaturePreservationReport,
     _parse_signature_preservation_record, _parse_signature_preservation_report,
     _parse_signature_preservation_deletion, SignaturePreservationDeletion,
+    IdentitySession, IdentitySessionResult, _parse_identity_session, _parse_identity_session_result,
 )
 from ._verify import verify_proof
 
@@ -967,6 +968,85 @@ class TrustBeat:
     @staticmethod
     def _verify_path(record_id: str) -> str:
         return f"/v1/signature-preservation/{urllib.parse.quote(record_id, safe='')}/verify"
+
+    # ── EU Digital Identity Verification (EUDI Wallet) ──
+
+    def create_identity_session(
+        self,
+        cred_types: list[str],
+        *,
+        claims: list[str] | None = None,
+        redirect_uri: str | None = None,
+        response_mode: str | None = None,
+        transaction_data: list[dict] | None = None,
+    ) -> IdentitySession:
+        """
+        Start an OpenID4VP 1.0 session asking the user's EU Digital Identity Wallet for a credential.
+
+        :param cred_types: ``SD_JWT_VC`` (EUDI PID as SD-JWT VC), ``PID_MDOC`` (PID as ISO mdoc),
+            ``MDL_CBOR`` (mobile driving licence), ``JWT_VC``. With several, the wallet presents any one.
+        :param claims: Claim names to request instead of the default set; every one must be presented.
+        :param redirect_uri: Same-device flow (recommended): your https page the wallet returns the user
+            to, with ``#response_code=…`` appended. The result is then only released with that code —
+            pass it to :meth:`get_identity_session`.
+        :param response_mode: ``DIRECT_POST_JWT`` (default, encrypted, HAIP) or ``DIRECT_POST``.
+        :param transaction_data: OpenID4VP transaction data the wallet signs into the presentation.
+        :raises TrustBeatError: ``invalid_request`` (HTTP 400) for an unknown type or claim name.
+        """
+        if not cred_types:
+            raise ValueError("cred_types must name at least one credential type")
+        body: dict[str, Any] = {"cred_types": list(cred_types)}
+        if claims is not None:
+            body["claims"] = list(claims)
+        if redirect_uri is not None:
+            body["redirect_uri"] = redirect_uri
+        if response_mode is not None:
+            body["response_mode"] = response_mode
+        if transaction_data is not None:
+            body["transaction_data"] = list(transaction_data)
+        return _parse_identity_session(self._request("POST", "/v1/identity/sessions", body))
+
+    def get_identity_session(self, session_id: str, *, response_code: str | None = None) -> IdentitySessionResult:
+        """
+        The current state of an identity session, with the verified claims once it is completed.
+
+        :param response_code: For a session created with ``redirect_uri``: the ``response_code`` from the
+            fragment of the redirect. Without it a completed same-device session raises
+            :exc:`TrustBeatError` with ``error_code == "response_code_required"`` (HTTP 403).
+        :raises NotFoundError: Unknown session.
+        """
+        path = f"/v1/identity/sessions/{urllib.parse.quote(session_id, safe='')}"
+        if response_code is not None:
+            path += "?response_code=" + urllib.parse.quote(response_code, safe="")
+        return _parse_identity_session_result(self._request("GET", path))
+
+    def identity_session_wait(
+        self,
+        session_id: str,
+        *,
+        response_code: str | None = None,
+        timeout: float = 330.0,
+        poll_interval: float = 2.0,
+    ) -> IdentitySessionResult:
+        """
+        Poll until the session is no longer ``PENDING``, then return it — completed, failed or expired.
+
+        Meant for the cross-device (QR) flow; a session ends by itself after 5 minutes, which the
+        default ``timeout`` covers. Check :attr:`IdentitySessionResult.verified` on the result.
+        For same-device sessions, read the result on your ``redirect_uri`` page with the
+        ``response_code`` instead.
+
+        :raises TimeoutError: Still pending after ``timeout`` seconds.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            result = self.get_identity_session(session_id, response_code=response_code)
+            if result.finished:
+                return result
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"Identity session {session_id!r} still pending after {timeout}s.")
+            time.sleep(min(poll_interval, remaining))
 
     # ── Internal HTTP ──────────────────────────────────────────────────────────
 

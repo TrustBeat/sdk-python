@@ -5,6 +5,8 @@ All network calls are intercepted by patching urllib.request.urlopen so
 these tests run fully offline.
 """
 
+from __future__ import annotations
+
 import base64
 import hashlib
 import json

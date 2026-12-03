@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+from typing import Any
 
 #: Wire name of the original TrustBeat Merkle construction: the leaf is your hash
 #: unchanged, parents are ``SHA-256(left || right)``, an odd node is duplicated.
@@ -746,3 +747,66 @@ def _parse_signature_preservation_report(d: dict) -> SignaturePreservationReport
 
 def _parse_signature_preservation_deletion(d: dict) -> SignaturePreservationDeletion:
     return SignaturePreservationDeletion(id=d["id"], deleted_at=d["deleted_at"], peo_sha256=d["peo_sha256"])
+
+
+# ── EU Digital Identity Verification (EUDI Wallet) ────────────────────────────
+
+@dataclass
+class IdentitySession:
+    """
+    A new OpenID4VP session (``POST /v1/identity/sessions``).
+
+    Show ``qr_code_payload`` (an ``openid4vp://`` link) as a QR code for cross-device, or open it on
+    the user's phone for same-device (with ``redirect_uri``). Sessions expire after 5 minutes and
+    accept one wallet response.
+    """
+    id: str
+    qr_code_payload: str
+    expires_at: str            # ISO 8601
+    state: str                 # PENDING
+    client_id: str | None      # TrustBeat's verifier id, ``x509_hash:…``
+    request_uri: str | None
+    response_mode: str | None  # DIRECT_POST_JWT | DIRECT_POST
+
+
+@dataclass
+class IdentitySessionResult:
+    """
+    The state of an identity session (``GET /v1/identity/sessions/{id}``).
+
+    ``state`` is ``PENDING``, ``COMPLETED``, ``FAILED`` or ``EXPIRED``. ``claims`` holds the verified,
+    typed claims of a completed session (objects and lists for structured PID claims such as
+    ``address`` and ``nationalities``); ``reason`` the ``FailureReason`` of a failed one
+    (e.g. ``UNTRUSTED_ISSUER``, ``REVOKED_CREDENTIAL``, ``WALLET_ERROR`` when the user declined).
+    """
+    id: str
+    state: str
+    status: str | None = None                 # SUCCESS | FAILURE
+    claims: dict[str, Any] | None = None
+    reason: str | None = None
+
+    @property
+    def verified(self) -> bool:
+        """True when the wallet presented a credential that passed every check."""
+        return self.state == "COMPLETED" and self.status == "SUCCESS"
+
+    @property
+    def finished(self) -> bool:
+        """True once the session no longer waits for the wallet."""
+        return self.state != "PENDING"
+
+
+def _parse_identity_session(d: dict) -> IdentitySession:
+    return IdentitySession(
+        id=d["session_id"], qr_code_payload=d["qr_code_payload"], expires_at=d["expires_at"],
+        state=d["state"], client_id=d.get("client_id"), request_uri=d.get("request_uri"),
+        response_mode=d.get("response_mode"),
+    )
+
+
+def _parse_identity_session_result(d: dict) -> IdentitySessionResult:
+    result = d.get("result") or {}
+    return IdentitySessionResult(
+        id=d["session_id"], state=d["state"], status=result.get("status"),
+        claims=result.get("claims"), reason=result.get("reason"),
+    )

@@ -1,5 +1,7 @@
 """Typed exceptions raised by the TrustBeat SDK."""
 
+from __future__ import annotations
+
 
 class TrustBeatError(Exception):
     """Base class for all TrustBeat SDK errors."""

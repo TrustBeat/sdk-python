@@ -39,6 +39,7 @@ from ._models import (
     LogAnchorJob, LogStatus, LogAnchorListItem, LogProof,
     SignaturePreservationRecord, SignaturePreservationStep, SignaturePreservationReport,
     SignaturePreservationDeletion,
+    IdentitySession, IdentitySessionResult,
 )
 from ._exceptions import (
     TrustBeatError,
@@ -83,6 +84,8 @@ __all__ = [
     "SignaturePreservationStep",
     "SignaturePreservationReport",
     "SignaturePreservationDeletion",
+    "IdentitySession",
+    "IdentitySessionResult",
     # Exceptions
     "TrustBeatError",
     "AuthError",
